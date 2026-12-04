@@ -1017,6 +1017,12 @@ label {
     border: 1px solid var(--border-color) !important;
 }
 
+/* Dash's trigger has its own left padding, so the text sits further right
+   than in the inputs next to it */
+.attr-control .dash-dropdown-trigger {
+    padding-left: 0 !important;
+}
+
 .dash-dropdown-content {
     background-color: var(--card-bg) !important;
     border: 1px solid var(--border-color) !important;
@@ -1093,6 +1099,11 @@ label {
 
 .dash-dropdown-placeholder {
     color: var(--text-secondary) !important;
+}
+
+.attr-control .dash-dropdown-placeholder {
+    font-weight: 400 !important;
+    font-size: 16px !important;
 }
 
 .dash-dropdown-trigger-icon {
