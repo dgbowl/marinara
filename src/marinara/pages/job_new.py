@@ -8,7 +8,7 @@ from pathlib import Path
 import dash
 import yaml
 from dash import ALL, MATCH, Input, Output, State, callback, dcc, html
-from dgbowl_schemas.tomato.payload_2_2 import Payload
+from dgbowl_schemas.tomato.payload_2_2 import Payload, Settings
 from pydantic import ValidationError
 from tomato import ketchup, tomato
 
@@ -16,6 +16,9 @@ from marinara.utils import TOUT, create_header, triggered_pattern_index
 
 logger = logging.getLogger(__name__)
 dash.register_page(__name__, path="/jobs/new", order=0, title="New Job")
+
+# Taken from the payload schema so the dropdown follows it when it changes
+VERBOSITY_LEVELS = Settings.model_json_schema()["properties"]["verbosity"]["enum"]
 
 
 def sample_rows(identifier_id: str, is_parent_id: str) -> list[html.Div]:
@@ -185,7 +188,7 @@ def job_settings_card() -> html.Div:
                     dcc.Dropdown(
                         id="new-job-verbosity",
                         className="attr-control",
-                        options=["CRITICAL", "DEBUG", "ERROR", "INFO", "WARNING"],
+                        options=VERBOSITY_LEVELS,
                         placeholder="select",
                     ),
                 ],
