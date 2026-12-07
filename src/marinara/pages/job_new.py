@@ -184,6 +184,19 @@ def job_settings_card() -> html.Div:
             html.Div(
                 className="attr-row",
                 children=[
+                    html.Div("Output Repositories:", className="attr-label"),
+                    dcc.Dropdown(
+                        id="new-job-output-repositories",
+                        className="attr-control",
+                        multi=True,
+                        value=[],
+                        placeholder="default",
+                    ),
+                ],
+            ),
+            html.Div(
+                className="attr-row",
+                children=[
                     html.Div("Verbosity:", className="attr-label"),
                     dcc.Dropdown(
                         id="new-job-verbosity",
@@ -274,6 +287,7 @@ layout = html.Div(
     Output("new-job-pipeline-dropdown", "options"),
     Output("new-job-components-store", "data"),
     Output("new-job-pipelines-store", "data"),
+    Output("new-job-output-repositories", "options"),
     Input("tomato-port", "data"),
 )
 def populate_new_job_options(port):
@@ -296,10 +310,18 @@ def populate_new_job_options(port):
         pipelines_roles = {
             name: dict(pip.components) for name, pip in pipelines.items()
         }
-        return sorted(pipelines), components, pipelines_roles
+        # "default" is always a valid repository, even if the daemon doesn't list it
+        # (see tomato.ketchup.submit)
+        repositories = (
+            cfg_ret.data.settings.get("repositories", {})
+            if cfg_ret.success and cfg_ret.data is not None
+            else {}
+        )
+        repo_options = sorted({"default", *repositories})
+        return sorted(pipelines), components, pipelines_roles, repo_options
     except Exception as e:
         logger.warning("Exception during populate_new_job_options:", exc_info=e)
-        return [], {}, {}
+        return [], {}, {}, ["default"]
 
 
 # Resolves the selected pipeline's role -> component_name mapping from the store
@@ -625,7 +647,9 @@ def validate_form(sample_id, method):
             raise ValueError(f"Task {i + 1}: set max duration and sampling interval.")
 
 
-def build_settings_dict(output_path, output_prefix, verbosity, unlock_when_done):
+def build_settings_dict(
+    output_path, output_prefix, output_repositories, verbosity, unlock_when_done
+):
     """Builds the payload_2_2.Settings-shaped dict from the Job Settings fields."""
     settings = {}
     output = {}
@@ -635,6 +659,8 @@ def build_settings_dict(output_path, output_prefix, verbosity, unlock_when_done)
     output_prefix = (output_prefix or "").strip()
     if output_prefix:
         output["prefix"] = output_prefix
+    if output_repositories:
+        output["repositories"] = output_repositories
     if output:
         settings["output"] = output
     if verbosity:
@@ -702,6 +728,7 @@ def warn_relative_output_path(output_path):
     Input("new-job-upload-sample-is-parent", "value"),
     Input("new-job-output-path", "value"),
     Input("new-job-output-prefix", "value"),
+    Input("new-job-output-repositories", "value"),
     Input("new-job-verbosity", "value"),
     Input("new-job-unlock-when-done", "value"),
 )
@@ -715,11 +742,12 @@ def render_new_job_yaml_preview(
     up_is_parent,
     output_path,
     output_prefix,
+    output_repositories,
     verbosity,
     unlock_when_done,
 ):
     settings = build_settings_dict(
-        output_path, output_prefix, verbosity, unlock_when_done
+        output_path, output_prefix, output_repositories, verbosity, unlock_when_done
     )
     if tab == "select-payload":
         if not uploaded:
@@ -757,6 +785,7 @@ def submit_error(msg):
     State("new-job-name", "value"),
     State("new-job-output-path", "value"),
     State("new-job-output-prefix", "value"),
+    State("new-job-output-repositories", "value"),
     State("new-job-verbosity", "value"),
     State("new-job-unlock-when-done", "value"),
     State("tomato-port", "data"),
@@ -774,13 +803,14 @@ def submit_new_job(
     jobname,
     output_path,
     output_prefix,
+    output_repositories,
     verbosity,
     unlock_when_done,
     port,
 ):
     output_path = (output_path or "").strip()
     settings = build_settings_dict(
-        output_path, output_prefix, verbosity, unlock_when_done
+        output_path, output_prefix, output_repositories, verbosity, unlock_when_done
     )
     try:
         if tab == "select-payload":
