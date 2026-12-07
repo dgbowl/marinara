@@ -8,7 +8,7 @@ from pathlib import Path
 import dash
 import yaml
 from dash import ALL, MATCH, Input, Output, State, callback, dcc, html
-from dgbowl_schemas.tomato.payload_2_2 import Payload
+from dgbowl_schemas.tomato.payload_2_2 import Payload, Settings
 from pydantic import ValidationError
 from tomato import ketchup, tomato
 
@@ -16,6 +16,9 @@ from marinara.utils import TOUT, create_header, triggered_pattern_index
 
 logger = logging.getLogger(__name__)
 dash.register_page(__name__, path="/jobs/new", order=0, title="New Job")
+
+# Taken from the payload schema so the dropdown follows it when it changes
+VERBOSITY_LEVELS = Settings.model_json_schema()["properties"]["verbosity"]["enum"]
 
 
 def sample_rows(identifier_id: str, is_parent_id: str) -> list[html.Div]:
@@ -166,6 +169,46 @@ def job_settings_card() -> html.Div:
                 ],
             ),
             html.Div(id="new-job-output-path-warning"),
+            html.Div(
+                className="attr-row",
+                children=[
+                    html.Div("Output Prefix:", className="attr-label"),
+                    dcc.Input(
+                        id="new-job-output-prefix",
+                        type="text",
+                        className="attr-control",
+                        placeholder="optional",
+                    ),
+                ],
+            ),
+            html.Div(
+                className="attr-row",
+                children=[
+                    html.Div("Verbosity:", className="attr-label"),
+                    dcc.Dropdown(
+                        id="new-job-verbosity",
+                        className="attr-control",
+                        options=VERBOSITY_LEVELS,
+                        placeholder="select",
+                    ),
+                ],
+            ),
+            html.Div(
+                className="attr-row",
+                children=[
+                    html.Div("", className="attr-label"),
+                    dcc.Checklist(
+                        id="new-job-unlock-when-done",
+                        options=[
+                            {
+                                "label": " Unlock pipeline when done",
+                                "value": "unlock",
+                            }
+                        ],
+                        value=[],
+                    ),
+                ],
+            ),
         ],
     )
 
@@ -582,7 +625,26 @@ def validate_form(sample_id, method):
             raise ValueError(f"Task {i + 1}: set max duration and sampling interval.")
 
 
-def assemble_payload_dict(sample_id, is_parent, method, output_path=None, user=None):
+def build_settings_dict(output_path, output_prefix, verbosity, unlock_when_done):
+    """Builds the payload_2_2.Settings-shaped dict from the Job Settings fields."""
+    settings = {}
+    output = {}
+    output_path = (output_path or "").strip()
+    if output_path:
+        output["path"] = output_path
+    output_prefix = (output_prefix or "").strip()
+    if output_prefix:
+        output["prefix"] = output_prefix
+    if output:
+        settings["output"] = output
+    if verbosity:
+        settings["verbosity"] = verbosity
+    if unlock_when_done and "unlock" in unlock_when_done:
+        settings["unlock_when_done"] = True
+    return settings
+
+
+def assemble_payload_dict(sample_id, is_parent, method, settings=None, user=None):
     """Builds the payload_2_2-shaped dict shared by the YAML preview and submit callbacks."""
     payload_dict = {
         "version": "2.2",
@@ -592,26 +654,22 @@ def assemble_payload_dict(sample_id, is_parent, method, output_path=None, user=N
         },
         "method": method,
     }
-    output_path = (output_path or "").strip()
-    if output_path:
-        payload_dict["settings"] = {"output": {"path": output_path}}
+    if settings:
+        payload_dict["settings"] = settings
     if user:
         payload_dict["user"] = {"identifier": user}
     return payload_dict
 
 
-def apply_uploaded_overrides(
-    payload_dict, sample_id, is_parent, output_path=None, user=None
-):
-    """Overlays the Select Payload tab's sample/output path/user onto an uploaded payload dict."""
+def apply_uploaded_overrides(payload_dict, sample_id, is_parent, settings, user=None):
+    """Overlays the Select Payload tab's sample/settings/user onto an uploaded payload dict."""
     payload_dict = dict(payload_dict or {})
     payload_dict["sample"] = {
         "identifier": sample_id,
         "sample_is_parent": bool(is_parent and "parent" in is_parent),
     }
-    output_path = (output_path or "").strip()
-    if output_path:
-        payload_dict["settings"] = {"output": {"path": output_path}}
+    if settings:
+        payload_dict["settings"] = settings
     if user:
         payload_dict["user"] = {"identifier": user}
     return payload_dict
@@ -643,6 +701,9 @@ def warn_relative_output_path(output_path):
     Input("new-job-upload-sample-identifier", "value"),
     Input("new-job-upload-sample-is-parent", "value"),
     Input("new-job-output-path", "value"),
+    Input("new-job-output-prefix", "value"),
+    Input("new-job-verbosity", "value"),
+    Input("new-job-unlock-when-done", "value"),
 )
 def render_new_job_yaml_preview(
     tab,
@@ -653,19 +714,25 @@ def render_new_job_yaml_preview(
     up_sample_id,
     up_is_parent,
     output_path,
+    output_prefix,
+    verbosity,
+    unlock_when_done,
 ):
+    settings = build_settings_dict(
+        output_path, output_prefix, verbosity, unlock_when_done
+    )
     if tab == "select-payload":
         if not uploaded:
             return "# Upload a payload file to preview it here."
         payload_dict = apply_uploaded_overrides(
-            uploaded, up_sample_id, up_is_parent, output_path
+            uploaded, up_sample_id, up_is_parent, settings
         )
     else:
         try:
             method = build_method(tasks_meta)
         except ValueError as e:
             method = [{"<error>": str(e)}]
-        payload_dict = assemble_payload_dict(sample_id, is_parent, method, output_path)
+        payload_dict = assemble_payload_dict(sample_id, is_parent, method, settings)
     return yaml.safe_dump(payload_dict, sort_keys=False)
 
 
@@ -689,6 +756,9 @@ def submit_error(msg):
     State("new-job-upload-sample-is-parent", "value"),
     State("new-job-name", "value"),
     State("new-job-output-path", "value"),
+    State("new-job-output-prefix", "value"),
+    State("new-job-verbosity", "value"),
+    State("new-job-unlock-when-done", "value"),
     State("tomato-port", "data"),
     prevent_initial_call=True,
 )
@@ -703,9 +773,15 @@ def submit_new_job(
     up_is_parent,
     jobname,
     output_path,
+    output_prefix,
+    verbosity,
+    unlock_when_done,
     port,
 ):
     output_path = (output_path or "").strip()
+    settings = build_settings_dict(
+        output_path, output_prefix, verbosity, unlock_when_done
+    )
     try:
         if tab == "select-payload":
             if not uploaded:
@@ -716,14 +792,14 @@ def submit_new_job(
                 uploaded,
                 up_sample_id,
                 up_is_parent,
-                output_path,
+                settings,
                 user=getpass.getuser(),
             )
         else:
             method = build_method(tasks_meta)
             validate_form(sample_id, method)
             payload_dict = assemble_payload_dict(
-                sample_id, is_parent, method, output_path, user=getpass.getuser()
+                sample_id, is_parent, method, settings, user=getpass.getuser()
             )
         if output_path and not Path(output_path).is_absolute():
             raise ValueError(RELATIVE_PATH_MSG)
